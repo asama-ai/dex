@@ -33,6 +33,8 @@ jobs:
   build:
     # needs: debug  # This ensures debug runs first
     runs-on: ubuntu-latest  # Using the latest Ubuntu LTS version
+    env:
+      ASAMA_REGISTRY: console.asama.cloud
     
     # # Only run if it's either:
     # # 1. A push to default branch with regular version tag
@@ -62,6 +64,14 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Login to Pulp
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.ASAMA_REGISTRY }}
+          username: ${{ secrets.ASAMA_REGISTRY_USER }}
+          password: ${{ secrets.ASAMA_REGISTRY_PASSWORD }}
     
       - name: Get version and image info
         id: get_info
@@ -123,4 +133,18 @@ jobs:
             docker buildx imagetools create -t "ghcr.io/$REPO_NAME:latest" \
               "ghcr.io/$REPO_NAME:latest-amd64" \
               "ghcr.io/$REPO_NAME:latest-arm64"
+          fi
+
+      # Copy the multi-arch image to Pulp: <registry>/prod/dex (or test/dex for -test tags)
+      - name: Publish to Pulp
+        if: success() && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VERSION="${{ steps.get_info.outputs.version }}"
+          REPO_NAME="${{ steps.get_info.outputs.repo_name }}"
+          NAMESPACE=prod
+          if [[ "$VERSION" == *-test ]]; then NAMESPACE=test; fi
+          PULP_IMAGE="$ASAMA_REGISTRY/$NAMESPACE/dex"
+          docker buildx imagetools create -t "$PULP_IMAGE:$VERSION" "ghcr.io/$REPO_NAME:$VERSION"
+          if [[ "$NAMESPACE" == prod ]]; then
+            docker buildx imagetools create -t "$PULP_IMAGE:latest" "ghcr.io/$REPO_NAME:$VERSION"
           fi
